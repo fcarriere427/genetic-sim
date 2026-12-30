@@ -2,24 +2,20 @@ const express = require('express');
 const http = require('http');
 const socketIo = require('socket.io');
 const path = require('path');
-const cors = require('cors');
 const simulationEngine = require('./simulation-engine');
 
 // Initialisation de l'application Express
 const app = express();
 const server = http.createServer(app);
 const io = socketIo(server, {
-  path: '/genetic/socket.io',
-  cors: {
-    origin: "*",
-    methods: ["GET", "POST"]
-  }
+  path: '/genetic/socket.io'
 });
 
 // Middleware
-app.use(cors());
-app.use(express.json());
 app.use(express.static(path.join(__dirname, '../frontend')));
+// Bibliothèques servies localement plutôt que par un CDN
+app.use('/vendor/chart.js', express.static(path.join(__dirname, '../node_modules/chart.js/dist')));
+app.use('/vendor/socket.io', express.static(path.join(__dirname, '../node_modules/socket.io/client-dist')));
 
 // Route principale
 app.get('/', (req, res) => {
@@ -32,30 +28,20 @@ app.get('/', (req, res) => {
 io.on('connection', (socket) => {
   console.log('Nouveau client connecté:', socket.id);
 
-  // Déconnecter les clients inactifs après 5 minutes
-  const activityTimeout = setTimeout(() => {
-    console.log('Client inactif déconnecté:', socket.id);
-    socket.disconnect(true);
-  }, 5 * 60 * 1000);
-
-   // Réinitialiser le timeout à chaque activité
-   socket.on('any-event', () => {
-    clearTimeout(activityTimeout);
-    // Redémarrer le timer
-    activityTimeout = setTimeout(() => {
-      socket.disconnect(true);
-    }, 5 * 60 * 1000);
-  });
+  let intervalId = null; // une seule simulation par client
 
   // Démarrer la simulation
   socket.on('start-simulation', (config) => {
     console.log('Démarrage de la simulation avec config:', config);
     
+    clearInterval(intervalId);
+    simulationEngine.togglePause(false);
+
     // Initialiser le moteur de simulation
     const simulation = simulationEngine.createSimulation(config);
     
     // Envoyer les mises à jour régulièrement
-    const intervalId = setInterval(() => {
+    intervalId = setInterval(() => {
       const state = simulationEngine.updateSimulation(simulation);
       socket.emit('simulation-update', state);
       
@@ -64,11 +50,6 @@ io.on('connection', (socket) => {
         clearInterval(intervalId);
       }
     }, 100); // Mise à jour 10 fois par seconde
-    
-    // Arrêter la simulation si le client se déconnecte
-    socket.on('disconnect', () => {
-      clearInterval(intervalId);
-    });
   });
   
   // Pause/Reprise de la simulation
@@ -82,6 +63,7 @@ io.on('connection', (socket) => {
   });
   
   socket.on('disconnect', () => {
+    clearInterval(intervalId);
     console.log('Client déconnecté');
   });
 });
@@ -89,11 +71,11 @@ io.on('connection', (socket) => {
 // Envoyer un heartbeat toutes les 30 secondes pour maintenir les connexions actives
 setInterval(() => {
   io.emit('heartbeat', { timestamp: Date.now() });
-  console.log('Heartbeat envoyé à', io.engine.clientsCount, 'clients');
 }, 30000);
 
 // Démarrage du serveur
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => {
-  console.log(`Serveur démarré sur le port ${PORT}`);
+const HOST = process.env.HOST || '0.0.0.0';
+server.listen(PORT, HOST, () => {
+  console.log(`Serveur démarré sur ${HOST}:${PORT}`);
 });
